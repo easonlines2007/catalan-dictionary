@@ -65,9 +65,7 @@ but a missing word may still need a different spelling or its dictionary form.
 - Tap **☆ Desa** on a result to save the word; the button becomes **★ Desat**.
 - Open **Desats** at the bottom to see saved words. Tap a word to look it up,
   or tap its star to remove it.
-- Tap **Cerca** to return to the home screen. **Recent** shows recent successful
-  searches; tap one to repeat its original language mode. **Esborra** clears
-  history only. Saved entries reopen directly in Catalan mode.
+- Tap **Cerca** to return home. On phones, **最近查词** lists recent successful searches below the search box. Tap a record to repeat its original language mode, or **清空** to clear the history. On desktop these controls are **Recent** and **Esborra**. Saved entries reopen in Catalan mode.
 
 <img src="docs/images/saved.jpg" width="320" alt="Desats screen showing saved Catalan words and their available translations">
 
@@ -85,9 +83,8 @@ vocabulary contains about 5,000 entries, including their available Chinese
 meanings and reverse-search data; the rest loads as you search online.
 For the whole dictionary:
 
-1. Find **下载完整离线词库** (download the full offline dictionary) below the page
-   content. The download panel remains available with history, results and saved
-   words; clearing history is unnecessary.
+1. On your phone, open **Desats** or a dictionary entry and scroll down to
+   **下载完整离线词库** (download the full offline dictionary).
 2. Tap the download button and keep the page open. The compressed dictionary
    and search data total about **31 MB**; the button shows the current size.
    Allow extra browser storage for the app and its data.

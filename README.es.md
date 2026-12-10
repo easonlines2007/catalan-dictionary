@@ -68,9 +68,7 @@ pero si no encuentras una palabra, prueba otra grafía o su forma de diccionario
 - Toca **☆ Desa** para guardar una palabra; el botón pasa a **★ Desat**.
 - Abre **Desats** en la parte inferior para ver los favoritos. Toca una palabra
   para consultarla o su estrella para quitarla de la lista.
-- Toca **Cerca** para volver al inicio. **Recent** muestra las búsquedas recientes
-  con resultado; toca una para repetirla con su modo de idioma original.
-  **Esborra** borra solamente el historial. Los favoritos se abren en modo catalán.
+- Toca **Cerca** para volver al inicio. En el móvil, **最近查词** muestra las búsquedas recientes debajo del buscador. Toca una para repetirla en su idioma original o **清空** para borrar el historial. En el escritorio, estos controles se llaman **Recent** y **Esborra**. Los favoritos se abren en modo catalán.
 
 <img src="docs/images/saved.jpg" width="320" alt="Pantalla Desats con palabras guardadas y sus traducciones disponibles">
 
@@ -88,9 +86,8 @@ El vocabulario esencial contiene unas 5.000 entradas, con los significados chino
 y los datos de búsqueda inversa disponibles. El resto se carga al buscar con
 conexión. Para descargar el diccionario completo:
 
-1. Busca **下载完整离线词库** (descargar el diccionario completo sin conexión)
-   debajo del contenido. El panel está disponible también con historial,
-   resultados y favoritos; no hace falta borrar el historial.
+1. En el móvil, abre **Desats** o una entrada y busca **下载完整离线词库**
+   (descargar el diccionario completo sin conexión) al pie de la página.
 2. Toca el botón y deja la página abierta. El diccionario comprimido ocupa unos
    **31 MB**, incluidos los datos de búsqueda; el botón indica el tamaño actual.
    Reserva espacio adicional para la aplicación y sus datos.

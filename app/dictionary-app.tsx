@@ -1,6 +1,9 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { DictionaryIcon } from "./dictionary-icon";
+import { BrandSketch } from "./brand-sketch";
+import { PHONE_LAYOUT, startPhoneEntrance } from "./phone-entrance";
 import { POPULAR_SEARCHES } from "@/lib/dictionary";
 import { dictionaryRepository } from "@/lib/dictionary-repository";
 import { lookupWord, matchesWordClass, normalizeCatalanInput, selectLookupCandidate, suggestWords } from "@/lib/lookup";
@@ -100,7 +103,7 @@ function SpeakerButton({
       aria-label={`Pronuncia ${text}`}
       title={`Pronuncia ${text}`}
     >
-      <span aria-hidden="true">🔊</span>
+      <DictionaryIcon name="speaker" fallback="🔊" />
     </button>
   );
 }
@@ -126,10 +129,73 @@ export function DictionaryApp() {
     useState<OfflineInstallProgress | null>(null);
   const [offlineInstalling, setOfflineInstalling] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const completionsRef = useRef<HTMLUListElement>(null);
+  const previousScreen = useRef({ view, result });
   const searchRequest = useRef(0);
   const suggestionKey = searchCacheKey(query, searchLanguage);
   const suggestions = suggestionsOpen && !composing && suggestionResult?.key === suggestionKey
     ? suggestionResult.items : [];
+  const hasSuggestions = suggestions.length > 0;
+
+  useLayoutEffect(startPhoneEntrance, []);
+
+  useLayoutEffect(() => {
+    const list = completionsRef.current;
+    const viewport = window.visualViewport;
+    if (!hasSuggestions || !list || !viewport || !window.matchMedia(PHONE_LAYOUT).matches) return;
+
+    // The iOS keyboard resizes the visual viewport without resizing the page.
+    const fitAboveKeyboard = () => {
+      const available = viewport.offsetTop + viewport.height - list.getBoundingClientRect().top - 8;
+      list.style.setProperty("--completion-space", `${Math.max(44, available)}px`);
+    };
+    fitAboveKeyboard();
+    viewport.addEventListener("resize", fitAboveKeyboard);
+    viewport.addEventListener("scroll", fitAboveKeyboard);
+    window.addEventListener("scroll", fitAboveKeyboard, { passive: true });
+    return () => {
+      viewport.removeEventListener("resize", fitAboveKeyboard);
+      viewport.removeEventListener("scroll", fitAboveKeyboard);
+      window.removeEventListener("scroll", fitAboveKeyboard);
+    };
+  }, [hasSuggestions]);
+
+  useLayoutEffect(() => {
+    const previous = previousScreen.current;
+    previousScreen.current = { view, result };
+    const content = contentRef.current;
+    if (!content || !window.matchMedia(PHONE_LAYOUT).matches ||
+      (previous.view === view && previous.result === result)) return;
+
+    const switchedTab = previous.view !== view;
+    if (switchedTab || !result) {
+      window.scrollTo(0, 0);
+    } else if (document.activeElement !== inputRef.current) {
+      // When opening a word from below its definition, bring the new heading into view.
+      const top = content.getBoundingClientRect().top;
+      if (top < 0) window.scrollBy(0, top);
+    }
+
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const offset = switchedTab
+      ? `translateX(${view === "saved" ? 9 : -9}px)` : "translateY(6px)";
+    const animation = content.firstElementChild?.animate([
+      { opacity: 0.6, transform: offset },
+      { opacity: 1, transform: "none" },
+    ], { duration: 180, easing: "cubic-bezier(.2,.7,.25,1)" });
+    return () => animation?.cancel();
+  }, [view, result]);
+
+  useEffect(() => {
+    const list = completionsRef.current;
+    const option = list?.children[activeSuggestion];
+    if (!list || !option || !window.matchMedia(PHONE_LAYOUT).matches) return;
+    const bounds = list.getBoundingClientRect();
+    const item = option.getBoundingClientRect();
+    if (item.bottom > bounds.bottom) list.scrollTop += item.bottom - bounds.bottom;
+    else if (item.top < bounds.top) list.scrollTop += item.top - bounds.top;
+  }, [activeSuggestion]);
 
   useEffect(() => {
     if (!suggestionsOpen || composing || !query.trim() || view !== "search") return;
@@ -267,7 +333,8 @@ export function DictionaryApp() {
     const request = ++searchRequest.current;
     setSuggestionsOpen(false);
     setActiveSuggestion(-1);
-    setView("search");
+    // Keep a saved entry visible on phones until its lookup is ready.
+    if (!window.matchMedia(PHONE_LAYOUT).matches) setView("search");
     setSearchLanguage(mode);
     setQuery(rawQuery.trim());
     setSearching(true);
@@ -315,6 +382,7 @@ export function DictionaryApp() {
       if (candidate) nextResult = selectLookupCandidate(nextResult, candidate);
     }
     if (request !== searchRequest.current) return;
+    setView("search");
     setResult(nextResult);
     setSearching(false);
     void dictionaryRepository.searchManifest().then((latest) => {
@@ -343,6 +411,7 @@ export function DictionaryApp() {
     setActiveSuggestion(-1);
     if (query.trim() && result) {
       void runSearch(query, mode);
+      if (window.matchMedia(PHONE_LAYOUT).matches) return;
     } else {
       // Invalidate a pending request when the user changes its language filter.
       searchRequest.current += 1;
@@ -480,12 +549,26 @@ export function DictionaryApp() {
     }
   };
 
+  const openTab = (next: View) => {
+    searchRequest.current += 1;
+    setSearching(false);
+    setView(next);
+    if (next === "search") setResult(null);
+    if (window.matchMedia(PHONE_LAYOUT).matches) {
+      inputRef.current?.blur();
+      setSuggestionsOpen(false);
+      setActiveSuggestion(-1);
+      window.scrollTo(0, 0);
+    }
+  };
+
   return (
-    <main className="app-shell">
+    <main className="app-shell" data-view={view} data-home={view === "search" && !result || undefined}>
       <header className="masthead">
         <div className="brand-row">
-          <div className="brand-mark" aria-hidden="true">
-            Ç
+          <div className="brand-symbol" aria-hidden="true">
+            <div className="brand-mark">Ç</div>
+            <BrandSketch />
           </div>
           <div>
             <h1>Català</h1>
@@ -503,7 +586,7 @@ export function DictionaryApp() {
           </label>
           <div className="search-field">
             <span className="search-glyph" aria-hidden="true">
-              ⌕
+              <DictionaryIcon name="search" fallback="⌕" />
             </span>
             <input
               ref={inputRef}
@@ -564,7 +647,7 @@ export function DictionaryApp() {
               aria-describedby="search-help"
               role="combobox"
               aria-autocomplete="list"
-              aria-expanded={suggestions.length > 0}
+              aria-expanded={hasSuggestions}
               aria-controls={suggestions.length ? "search-completions" : undefined}
               aria-activedescendant={suggestions[activeSuggestion] ? `search-completion-${activeSuggestion}` : undefined}
             />
@@ -574,11 +657,11 @@ export function DictionaryApp() {
               aria-label="查词"
               aria-busy={searching}
             >
-              <span aria-hidden="true">{searching ? "···" : "→"}</span>
+              <DictionaryIcon name={searching ? "loading" : "arrow"} fallback={searching ? "···" : "→"} />
             </button>
           </div>
-          {suggestions.length > 0 ? (
-            <ul className="search-completions" id="search-completions" role="listbox" aria-label="联想词">
+          {hasSuggestions ? (
+            <ul ref={completionsRef} className="search-completions" id="search-completions" role="listbox" aria-label="联想词">
               {suggestions.map((item, index) => (
                 <li key={`${item.language}:${item.term}`} id={`search-completion-${index}`}
                   role="option" aria-selected={index === activeSuggestion}>
@@ -611,7 +694,7 @@ export function DictionaryApp() {
         </form>
       </header>
 
-      <div className="content" aria-busy={searching}>
+      <div ref={contentRef} className="content" aria-busy={searching}>
         {view === "search" ? (
           <>
             {result?.status === "found" ? (
@@ -650,6 +733,7 @@ export function DictionaryApp() {
         ) : (
           <SavedView
             savedWords={savedWords}
+            openingLemma={searching ? query : undefined}
             onOpen={(lemma) => void runSearch(lemma, "ca")}
             onRemove={(lemma) => void removeSavedFromList(lemma)}
           />
@@ -674,31 +758,22 @@ export function DictionaryApp() {
           <button
             type="button"
             className={view === "search" ? "nav-item nav-item--active" : "nav-item"}
-            onClick={() => {
-              searchRequest.current += 1;
-              setSearching(false);
-              setView("search");
-              setResult(null);
-            }}
+            onClick={() => openTab("search")}
             aria-current={view === "search" ? "page" : undefined}
           >
             <span className="nav-icon" aria-hidden="true">
-              ⌕
+              <DictionaryIcon name="search" fallback="⌕" />
             </span>
             Cerca
           </button>
           <button
             type="button"
             className={view === "saved" ? "nav-item nav-item--active" : "nav-item"}
-            onClick={() => {
-              searchRequest.current += 1;
-              setSearching(false);
-              setView("saved");
-            }}
+            onClick={() => openTab("saved")}
             aria-current={view === "saved" ? "page" : undefined}
           >
             <span className="nav-icon" aria-hidden="true">
-              ☆
+              <DictionaryIcon name="star" fallback="☆" />
             </span>
             Desats
             {savedWords.length > 0 ? (
@@ -723,13 +798,13 @@ function StartView({
   onClear: () => void;
 }) {
   return (
-    <section className="start-view" aria-labelledby="recent-heading">
+    <section className="start-view" aria-label="Recent">
       {history.length > 0 ? (
         <>
           <div className="section-heading">
-            <h2 id="recent-heading">Recent</h2>
+            <h2><span className="desktop-label">Recent</span><span className="phone-label" lang="zh-Hans">最近查词</span></h2>
             <button type="button" onClick={onClear}>
-              Esborra
+              <span className="desktop-label">Esborra</span><span className="phone-label" lang="zh-Hans">清空</span>
             </button>
           </div>
           <ul className="word-list">
@@ -748,7 +823,7 @@ function StartView({
                     <span lang="zh-Hans">{formatChineseMeanings([record.meaning])}</span>
                   </span>
                   <span className="row-arrow" aria-hidden="true">
-                    →
+                    <DictionaryIcon name="chevron" fallback="→" />
                   </span>
                 </button>
               </li>
@@ -757,9 +832,10 @@ function StartView({
         </>
       ) : (
         <>
+          <p className="empty-history" lang="zh-Hans">暂无查词记录</p>
           <div className="empty-intro">
             <p className="eyebrow">Diccionari · 三语查词</p>
-            <h2 id="recent-heading">从熟悉的语言，找到 Català。</h2>
+            <h2>从熟悉的语言，找到 Català。</h2>
             <p lang="zh-Hans">
               试试 <strong>学校</strong>、<strong lang="es">escuela</strong> 或
               <strong lang="ca"> escola</strong>。
@@ -816,7 +892,8 @@ function OfflinePanel({
   return (
     <section className="install-note offline-panel" aria-label="离线词库" lang="zh-Hans">
       <span className="install-note__mark" aria-hidden="true">
-        {offlineProgress?.ready || coreReady ? "✓" : "↓"}
+        <DictionaryIcon name={offlineProgress?.ready || coreReady ? "check" : "download"}
+          fallback={offlineProgress?.ready || coreReady ? "✓" : "↓"} />
       </span>
       <div>
         <strong>
@@ -904,7 +981,7 @@ function ResultView({
               onSpeak={onSpeak}
             /> : null}
             <span className="resolution-arrow" aria-hidden="true">
-              →
+              <DictionaryIcon name="arrow" fallback="→" />
             </span>
             <span lang="ca">{result.lemma}</span>
           </div>
@@ -1038,7 +1115,7 @@ function ResultView({
           aria-pressed={saved}
           onClick={onToggleSaved}
         >
-          <span aria-hidden="true">{saved ? "★" : "☆"}</span>
+          <DictionaryIcon name={saved ? "saved" : "star"} fallback={saved ? "★" : "☆"} />
           {saved ? "Desat" : "Desa"}
         </button>
 
@@ -1111,7 +1188,7 @@ function MissView({
   return (
     <section className="miss-view" aria-labelledby="not-found-heading">
       <span className="miss-mark" aria-hidden="true">
-        ?
+        <DictionaryIcon name="search" fallback="?" />
       </span>
       <p className="eyebrow">没有找到匹配的 Català 词条</p>
       <h2 id="not-found-heading" lang={inputLanguage(query, searchLanguage)}>
@@ -1130,7 +1207,7 @@ function MissView({
             <button key={`${item.language}:${item.term}`} type="button"
               onClick={() => onSearch(item.term, item.language, item.lemma)}
               lang={inputLanguage(item.term, item.language)}>
-              {item.term} <span aria-hidden="true">→</span> <span lang="ca">{item.lemma}</span>
+              {item.term} <DictionaryIcon name="arrow" fallback="→" /> <span lang="ca">{item.lemma}</span>
               {item.kind === "semantic" ? <span>近义表达</span> : null}
             </button>
           )) : suggestions.map((suggestion) => (
@@ -1140,7 +1217,7 @@ function MissView({
               onClick={() => onSearch(suggestion)}
               lang="ca"
             >
-              {suggestion} <span aria-hidden="true">→</span>
+              {suggestion} <DictionaryIcon name="arrow" fallback="→" />
             </button>
           ))}
         </div>
@@ -1181,10 +1258,12 @@ function RecentStrip({
 
 function SavedView({
   savedWords,
+  openingLemma,
   onOpen,
   onRemove,
 }: {
   savedWords: SavedRecord[];
+  openingLemma?: string;
   onOpen: (lemma: string) => void;
   onRemove: (lemma: string) => void;
 }) {
@@ -1205,6 +1284,7 @@ function SavedView({
               <button
                 className="saved-word"
                 type="button"
+                aria-busy={openingLemma === record.lemma}
                 onClick={() => onOpen(record.lemma)}
               >
                 <strong lang="ca">{record.lemma}</strong>
@@ -1221,14 +1301,14 @@ function SavedView({
                 onClick={() => onRemove(record.lemma)}
                 aria-label={`Remove ${record.lemma} from Saved`}
               >
-                <span aria-hidden="true">★</span>
+                <DictionaryIcon name="saved" fallback="★" />
               </button>
             </li>
           ))}
         </ul>
       ) : (
         <div className="saved-empty">
-          <span aria-hidden="true">☆</span>
+          <span aria-hidden="true"><DictionaryIcon name="star" fallback="☆" /></span>
           <h3>Encara no hi ha cap paraula.</h3>
           <p>Desa les paraules que vulguis tenir sempre a mà.</p>
         </div>
