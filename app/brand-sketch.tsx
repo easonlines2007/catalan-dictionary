@@ -1,24 +1,7 @@
-// The mask follows the strokes of the live title, including the final grave accent.
-const nameStrokes = [
-  "M22 28 C16 8 3 19 3 54 S15 99 23 73",
-  "M27 48 Q39 29 40 56 L40 84 M39 53 Q23 58 27 76 T40 68",
-  "M48 22 L47 70 Q47 92 54 78 M42 47 L54 46",
-  "M55 48 Q68 27 68 58 L68 84 M67 54 Q52 55 54 75 T68 69",
-  "M75 15 L75 82",
-  "M82 48 Q95 29 95 56 L96 84 M94 54 Q79 55 81 76 T97 69",
-  "M83 11 L91 29",
-];
-
 export function BrandSketch() {
   return (
     <svg className="brand-sketch" viewBox="0 0 39 43" fill="none" aria-hidden="true" focusable="false">
       <defs>
-        <mask id="title-ink" maskUnits="objectBoundingBox" maskContentUnits="objectBoundingBox" x="0" y="0" width="1" height="1">
-          <g transform="scale(.01)" stroke="white" strokeWidth="13" strokeLinecap="round" strokeLinejoin="round">
-            {nameStrokes.map(d => <path key={d} d={d} className="name-stroke" pathLength="1" strokeDasharray="1 1" />)}
-          </g>
-          <rect className="finished-ink" width="1" height="1" fill="white" />
-        </mask>
         <linearGradient id="pencil-edge" x2="0" y2="1">
           <stop offset=".80" stopColor="white" /><stop offset="1" stopColor="black" />
         </linearGradient>

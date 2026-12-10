@@ -22,14 +22,14 @@ export const entranceBootstrap = `(() => {
     delete marker.entrance;
   }, { once: true });
   const options = { capture: true, passive: true, signal: controller.signal };
-  for (const event of ["pointerdown", "touchstart", "wheel", "keydown", "pagehide"]) {
-    window.addEventListener(event, finish, options);
+  const interact = () => controller.abort("interaction");
+  for (const event of ["pointerdown", "touchstart", "wheel", "keydown"]) {
+    window.addEventListener(event, interact, options);
   }
+  window.addEventListener("pagehide", finish, options);
   motion.addEventListener("change", finish, options);
   marker.dataset.pending = "";
 })();`;
-
-const ease = "cubic-bezier(.22, 1, .36, 1)";
 
 export function startPhoneEntrance() {
   const marker = document.getElementById("phone-entrance") as (HTMLScriptElement & { entrance?: AbortController }) | null;
@@ -40,7 +40,7 @@ export function startPhoneEntrance() {
   const frame = requestAnimationFrame(() => {
     if (controller.signal.aborted) return;
     started = true;
-    void drawEntrance(controller);
+    void drawEntrance(marker, controller);
   });
   return () => {
     cancelAnimationFrame(frame);
@@ -48,7 +48,7 @@ export function startPhoneEntrance() {
   };
 }
 
-async function drawEntrance(controller: AbortController) {
+async function drawEntrance(marker: HTMLElement, controller: AbortController) {
   const mark = document.querySelector<HTMLElement>(".brand-symbol");
   const title = document.querySelector<HTMLElement>(".brand-row h1");
   const sketch = mark?.querySelector(".brand-sketch");
@@ -58,16 +58,28 @@ async function drawEntrance(controller: AbortController) {
     return;
   }
   const animations: Animation[] = [];
-  // Mobile browsers dispatch an initial resize when applying the viewport meta tag.
+  const sections = document.querySelectorAll<HTMLElement>(".search-form, .content, .bottom-nav");
+  // Address-bar and keyboard height changes can happen without changing the layout.
   const width = window.innerWidth;
-  const height = window.innerHeight;
   window.addEventListener("resize", () => {
-    if (window.innerWidth !== width || window.innerHeight !== height) controller.abort();
+    if (window.innerWidth !== width) controller.abort();
   }, { signal: controller.signal });
   const play = (element: Element, frames: Keyframe[], timing: KeyframeAnimationOptions) => {
-    animations.push(element.animate(frames, { fill: "both", ...timing }));
+    const animation = element.animate(frames, { fill: "both", ...timing });
+    animations.push(animation);
+    return animation;
   };
   controller.signal.addEventListener("abort", () => {
+    // Keep a tap responsive even halfway through the drawing or the page reveal.
+    if (controller.signal.reason === "interaction") {
+      for (const element of [mark, title, ...sections]) {
+        const { opacity, transform, translate } = getComputedStyle(element);
+        if (opacity !== "1" || transform !== "none" || translate !== "none") {
+          element.animate([{ opacity, transform, translate }, { opacity: 1, transform: "none", translate: "none" }],
+            { duration: 220, easing: "ease-in-out" });
+        }
+      }
+    }
     for (const animation of animations) animation.cancel();
   }, { once: true });
 
@@ -79,12 +91,13 @@ async function drawEntrance(controller: AbortController) {
     const titleHeight = title.offsetHeight * titleScale;
     const gap = 24;
     const top = (window.innerHeight - markHeight - titleHeight - gap) / 2;
-    const shadeDelay = 140;
-    const shadeDuration = 760;
-    const blendDuration = 200;
+    const shadeDelay = 95;
+    const shadeDuration = 645;
+    const blendDuration = 160;
     const shadeEnd = shadeDelay + shadeDuration;
-    const moveStart = shadeEnd + blendDuration;
-    const landed = moveStart + 360;
+    const moveStart = shadeEnd + 65;
+    const moveDuration = 640;
+    const landed = moveStart + moveDuration;
     function settle(element: HTMLElement, centerY: number, scale: number) {
       const box = element.getBoundingClientRect();
       const x = window.innerWidth / 2 - box.left - box.width / 2;
@@ -93,38 +106,44 @@ async function drawEntrance(controller: AbortController) {
       play(element, [
         { transform: pose, opacity: 0 },
         { transform: pose, opacity: 1, offset: 0.08 },
-        { transform: pose, opacity: 1, offset: moveStart / landed, easing: ease },
-        { transform: "none", opacity: 1 },
+        { transform: pose, opacity: 1, offset: moveStart / landed, easing: "cubic-bezier(.43, 0, .28, 1)" },
+        { transform: "translate3d(0, 0, 0) scale(1)", opacity: 1 },
       ], { duration: landed });
     }
     settle(mark, top + markHeight / 2, markScale);
     settle(title, top + markHeight + gap + titleHeight / 2, titleScale);
+    // Let the title arc around the book while the centered stack becomes a row.
+    play(title, [
+      { translate: "0px", easing: "ease-in-out" },
+      { translate: "66px", offset: 0.38, easing: "ease-in-out" },
+      { translate: "0px" },
+    ], { delay: moveStart, duration: moveDuration });
 
-    const drawStrokes = (selector: string, duration: number, spacing: number) => {
-      sketch.querySelectorAll(selector).forEach((path, index) => {
-        play(path, [{ strokeDashoffset: "1" }, { strokeDashoffset: "0" }],
-          { delay: 55 + index * spacing, duration, easing: "linear" });
-      });
-    };
-    drawStrokes(".book-stroke", 390, 95);
-    drawStrokes(".name-stroke", 200, 100);
+    sketch.querySelectorAll(".book-stroke").forEach((path, index) => {
+      play(path, [{ strokeDashoffset: "1" }, { strokeDashoffset: "0" }],
+        { delay: 38 + index * 85, duration: 365, easing: "linear" });
+    });
+    // Clip the live heading directly so WebKit repaints the reveal on every frame.
+    play(title, [
+      { clipPath: "inset(-3px 100% -3px -3px)" },
+      { clipPath: "inset(-3px -3px -3px -3px)" },
+    ], { delay: 106, duration: 630, fill: "backwards" });
     const shade = sketch.querySelector(".pencil-shading");
     if (shade) play(shade, [{ transform: "translateY(0px)" }, { transform: "translateY(56px)" }],
       { delay: shadeDelay, duration: shadeDuration, easing: "linear" });
-    const ink = sketch.querySelector(".finished-ink");
-    if (ink) play(ink, [{ opacity: 0 }, { opacity: 1 }], { delay: shadeEnd, duration: 120 });
     const blend = { delay: shadeEnd, duration: blendDuration, easing: "ease-in-out" };
-    play(print, [{ opacity: 0 }, { opacity: 1 }], blend);
+    const printed = play(print, [{ opacity: 0 }, { opacity: 1 }], blend);
     play(sketch, [{ opacity: 1 }, { opacity: 0 }], blend);
 
-    await Promise.all(animations.map(animation => animation.finished));
-    if (controller.signal.aborted) return;
-    // The title and mark have landed before any text underneath them can appear.
-    document.querySelectorAll(".search-form, .content, .bottom-nav").forEach((element, index) => {
-      play(element, [{ opacity: 0, transform: "translateY(14px)" }, { opacity: 1, transform: "none" }],
-        { duration: 370, delay: index * 20, easing: ease });
+    // Start the reveal as the brand clears the search field. All layers share a timeline.
+    sections.forEach((element, index) => {
+      play(element, [{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }],
+        { delay: landed - 75 + index * 75, duration: 425, easing: "cubic-bezier(.36, 0, .40, 1)" });
     });
-    await Promise.all(animations.map(animation => animation.finished));
+    const hideSketch = printed.finished.then(() => {
+      if (!controller.signal.aborted) marker.dataset.pending = "printed";
+    });
+    await Promise.all([hideSketch, ...animations.map(animation => animation.finished)]);
   } catch {
     // Interaction, navigation, or an unsupported animation falls through to the live page.
   } finally {

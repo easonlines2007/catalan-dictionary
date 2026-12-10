@@ -117,7 +117,8 @@ export function DictionaryApp() {
   const [suggestionResult, setSuggestionResult] = useState<{ key: string; items: SearchSuggestion[] } | null>(null);
   const [activeSuggestion, setActiveSuggestion] = useState(-1);
   const [result, setResult] = useState<LookupResponse | null>(null);
-  const [history, setHistory] = useState<HistoryRecord[]>([]);
+  const [history, setHistory] = useState<HistoryRecord[] | null>(null);
+  const historyCleared = useRef(false);
   const [savedWords, setSavedWords] = useState<SavedRecord[]>([]);
   const [searching, setSearching] = useState(false);
   const [announcement, setAnnouncement] = useState("");
@@ -214,10 +215,18 @@ export function DictionaryApp() {
   useEffect(() => {
     let cancelled = false;
     void requestPersistentStorage();
-    Promise.all([getHistory(), getSavedWords()])
-      .then(async ([storedHistory, storedSaved]) => {
+    getHistory().catch(() => []).then((stored) => {
+      if (cancelled || historyCleared.current) return;
+      setHistory((current) => {
+        if (!current?.length) return stored;
+        // A lookup can finish before the first IndexedDB read.
+        const recentQueries = new Set(current.map(record => record.normalizedQuery));
+        return [...current, ...stored.filter(record => !recentQueries.has(record.normalizedQuery))].slice(0, 20);
+      });
+    });
+    getSavedWords()
+      .then(async (storedSaved) => {
         if (cancelled) return;
-        setHistory(storedHistory);
         setSavedWords(storedSaved);
         const [base, search] = await Promise.all([
           dictionaryRepository.manifest(), dictionaryRepository.searchManifest(),
@@ -305,7 +314,7 @@ export function DictionaryApp() {
     setHistory((current) =>
       [
         optimisticRecord,
-        ...current.filter(
+        ...(current ?? []).filter(
           (record) => record.normalizedQuery !== optimisticRecord.normalizedQuery,
         ),
       ].slice(0, 20),
@@ -541,6 +550,7 @@ export function DictionaryApp() {
   };
 
   const eraseHistory = async () => {
+    historyCleared.current = true;
     setHistory([]);
     try {
       await clearHistory();
@@ -723,7 +733,7 @@ export function DictionaryApp() {
               />
             )}
 
-            {result && history.length > 0 ? (
+            {result && history?.length ? (
               <RecentStrip
                 history={history.slice(0, 4)}
                 onSearch={(term, mode) => void runSearch(term, mode)}
@@ -793,13 +803,13 @@ function StartView({
   onSearch,
   onClear,
 }: {
-  history: HistoryRecord[];
+  history: HistoryRecord[] | null;
   onSearch: (term: string, mode?: SearchLanguage) => void;
   onClear: () => void;
 }) {
   return (
-    <section className="start-view" aria-label="Recent">
-      {history.length > 0 ? (
+    <section className="start-view" aria-label="Recent" aria-busy={history === null}>
+      {history?.length ? (
         <>
           <div className="section-heading">
             <h2><span className="desktop-label">Recent</span><span className="phone-label" lang="zh-Hans">最近查词</span></h2>
