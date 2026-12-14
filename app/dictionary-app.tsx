@@ -7,13 +7,15 @@ import { PHONE_LAYOUT, startPhoneEntrance } from "./phone-entrance";
 import { POPULAR_SEARCHES } from "@/lib/dictionary";
 import { dictionaryRepository } from "@/lib/dictionary-repository";
 import { lookupWord, matchesWordClass, normalizeCatalanInput, selectLookupCandidate, suggestWords } from "@/lib/lookup";
+import { additionalLemmaCount } from "@/lib/barcelona";
 import { normalizeSearchInput, searchCacheKey } from "@/lib/search-normalization";
 import { findCatalanVoice, speakCatalan } from "@/lib/speech";
 import { refreshSavedSnapshots } from "@/lib/saved-refresh";
-import { formatChineseMeanings } from "@/lib/chinese-display";
+import { chineseTerms } from "@/lib/chinese-display";
 import { chineseMatchingKey, simplifyChinese } from "@/lib/chinese-search";
 import {
   addHistory,
+  historyRecordForLookup,
   cacheLookup,
   clearHistory,
   getCachedLookup,
@@ -36,7 +38,7 @@ import type {
   SearchManifest,
   SearchSuggestion,
 } from "@/lib/types";
-import { primaryChinese, primarySpanish } from "@/lib/types";
+import { entrySenses, type Sense } from "@/lib/entry-senses";
 
 const PART_OF_SPEECH: Record<string, string> = {
   verb: "verb · 动词",
@@ -69,21 +71,6 @@ const LANGUAGE_LABELS = { zh: "中文", es: "Español", ca: "Català" };
 function inputLanguage(query: string, mode?: SearchLanguage): string | undefined {
   if (mode === "zh" || /\p{Script=Han}/u.test(query)) return "zh-Hans";
   return mode && mode !== "auto" ? mode : undefined;
-}
-
-function historyRecordForLookup(found: FoundLookup): HistoryRecord {
-  return {
-    query: found.searchedForm,
-    normalizedQuery: searchCacheKey(found.searchedForm, found.searchLanguage ?? "auto"),
-    searchLanguage: found.searchLanguage ?? "auto",
-    lemma: found.lemma,
-    meaning:
-      primaryChinese(found.entry) ||
-      primarySpanish(found.entry) ||
-      found.entry.definitions?.ca?.[0] ||
-      "",
-    timestamp: Date.now(),
-  };
 }
 
 function SpeakerButton({
@@ -472,32 +459,13 @@ export function DictionaryApp() {
     }
   };
 
-  const chooseCandidate = async (candidateLemma: string) => {
-    if (!result || result.status !== "found") return;
-    const request = searchRequest.current;
-    const candidate = result.candidates.find(
-      (item) => item.lemma === candidateLemma,
-    );
-    const entry =
-      candidate?.entry ??
-      (await dictionaryRepository.getEntry(normalizeCatalanInput(candidateLemma)));
-    if (!candidate || !entry || request !== searchRequest.current) return;
-
-    const nextResult: FoundLookup = {
-      ...result,
-      lemma: candidateLemma,
-      entry,
-      morphology: candidate.morphology,
-      confidence: candidate.confidence ?? 0,
-      matchedLanguage: candidate.matchedLanguage,
-      matchedTerm: candidate.matchedTerm,
-      matchKind: candidate.matchKind,
-      semanticMatch: candidate.semanticMatch,
-      resolutionSource: candidate.matchedLanguage && candidate.matchedLanguage !== "ca"
-        ? candidate.matchKind === "semantic" ? "semantic" : "translation"
-        : candidate.matchKind === "morphology" ? "morphology" : "exact",
-    };
+  const chooseCandidate = (candidateLemma: string) => {
+    if (result?.status !== "found") return;
+    const candidate = result.candidates.find((item) => item.lemma === candidateLemma);
+    if (!candidate?.entry) return;
+    const nextResult = selectLookupCandidate(result, candidate);
     setResult(nextResult);
+    setAnnouncement(nextResult.lemma);
     void handleRememberLookup(nextResult);
   };
 
@@ -586,7 +554,7 @@ export function DictionaryApp() {
           </div>
           <span className="offline-badge" title="Local-first dictionary data">
             <span aria-hidden="true" />
-            {manifest ? `${manifest.lemmaCount.toLocaleString("ca")} lemes` : "local"}
+            {manifest ? `${(manifest.lemmaCount + additionalLemmaCount).toLocaleString("ca")} lemes` : "local"}
           </span>
         </div>
 
@@ -709,6 +677,7 @@ export function DictionaryApp() {
           <>
             {result?.status === "found" ? (
               <ResultView
+                key={JSON.stringify([result.searchedForm, result.lemma, result.matchedLanguage])}
                 result={result}
                 saved={savedLemmas.has(result.lemma)}
                 onSpeak={handleSpeak}
@@ -830,7 +799,7 @@ function StartView({
                         ? record.lemma
                         : `${record.lemma} ·`}
                     </span>{" "}
-                    <span lang="zh-Hans">{formatChineseMeanings([record.meaning])}</span>
+                    <span lang="zh-Hans">{chineseTerms([record.meaning])[0]}</span>
                   </span>
                   <span className="row-arrow" aria-hidden="true">
                     <DictionaryIcon name="chevron" fallback="→" />
@@ -937,6 +906,28 @@ function OfflinePanel({
   );
 }
 
+function partName(part: string) {
+  return PART_OF_SPEECH[part]?.split(" · ").at(-1) ?? part;
+}
+
+function SenseList({ senses, start = 1 }: { senses: Sense[]; start?: number }) {
+  return (
+    <ol className="sense-list" lang="zh-Hans" start={start}>
+      {senses.map((sense, index) => (
+        <li key={index} className={sense.matched ? "sense-match" : undefined}>
+          <div className="sense-heading">
+            {sense.part ? <span className="sense-part">{partName(sense.part)}</span> : null}
+            <span className="chinese-meaning">{sense.text}</span>
+            {sense.spanish ? <span className="sense-spanish" lang="es">{sense.spanish}</span> : null}
+          </div>
+          {sense.detail ? <p className="sense-detail">{sense.detail}</p> : null}
+          {sense.phrase ? <p className="sense-phrase" lang="ca">{sense.phrase}</p> : null}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 function ResultView({
   result,
   saved,
@@ -956,10 +947,17 @@ function ResultView({
   const alternatives = result.candidates.filter(
     (candidate) => candidate.lemma !== result.lemma,
   );
+  const { senses, originals, spanish, topic, bundled } = entrySenses(result.entry, result);
   const parts = result.entry.partOfSpeech ?? [];
-  const partLabel = parts
-    .map((part) => PART_OF_SPEECH[part] ?? part)
-    .join(" · ");
+  const partLabel = senses[0]?.part ? "" : parts.map(partName).join(" · ");
+  const matchedCount = senses.filter((sense) => sense.matched).length;
+  const visible = Math.min(originals.length ? 3 : 2, matchedCount || senses.length);
+  const paired = senses.some((sense) => sense.spanish);
+  // An entry-level Spanish list can describe other senses of the same word.
+  const ambiguousSpanish = result.matchedLanguage === "zh" && matchedCount > 0 &&
+    senses.length > matchedCount && spanish.length > 1;
+  const showSpanish = (!paired && !ambiguousSpanish) || (result.matchedLanguage === "es" && !matchedCount);
+  const extraSpanish = !bundled && (spanish.length > 3 || (!showSpanish && spanish.length > 0));
   const gender = result.entry.gender
     ? {
         masculine: "m.",
@@ -967,17 +965,42 @@ function ResultView({
         common: "m./f.",
       }[result.entry.gender]
     : "";
-  const chinese = primaryChinese(result.entry);
-  const spanish = primarySpanish(result.entry);
   const catalanDefinitions = result.entry.definitions?.ca ?? [];
   const englishDefinitions = result.entry.definitions?.en ?? [];
   const examples = result.entry.examples ?? [];
+  const hasNotes = catalanDefinitions.length || englishDefinitions.length || examples.length ||
+    result.entry.plural?.length || result.entry.forms?.length || originals.length || extraSpanish;
   const matchedTerm = result.matchedLanguage === "zh"
     ? simplifyChinese(result.matchedTerm ?? "") : result.matchedTerm;
+  const longestWord = Math.max(...result.lemma.split(/\s+/u).map((word) => word.length));
   const matchingQuery = result.extractedQuery ?? result.normalizedQuery;
   const showMatchedTerm = matchedTerm && (result.matchedLanguage === "zh"
     ? chineseMatchingKey(matchedTerm) !== chineseMatchingKey(matchingQuery)
     : normalizeCatalanInput(matchedTerm) !== matchingQuery);
+
+  function candidateButton(candidate: FoundLookup["candidates"][number]) {
+    const { entry, matchedLanguage: lang, matchKind } = candidate;
+    const label = matchKind === "semantic" ? "近义表达" : lang && LANGUAGE_LABELS[lang];
+    const preview = entry && entrySenses(entry, candidate);
+    const first = preview?.senses[0];
+    const previewSpanish = first?.spanish || (preview?.spanish.length === 1 ? preview.spanish[0] : undefined);
+    const part = first?.part ?? candidate.semanticMatch?.partOfSpeech ??
+      (entry?.partOfSpeech?.length === 1 ? entry.partOfSpeech[0] : undefined);
+    return (
+      <button key={candidate.lemma} type="button" onClick={() => onChooseCandidate(candidate.lemma)}>
+        <span>
+          <strong lang="ca">{candidate.lemma}</strong>
+          <small>{[label, part && partName(part), candidate.morphology].filter(Boolean).join(" · ")}</small>
+        </span>
+        <span>
+          {first ? <span lang="zh-Hans">{first.text}</span> : null}
+          {previewSpanish && (!first || lang === "zh") ? (
+            <small lang="es">{previewSpanish}</small>
+          ) : null}
+        </span>
+      </button>
+    );
+  }
 
   return (
     <section className="result-view" aria-label={`Result for ${result.searchedForm}`}>
@@ -1014,9 +1037,15 @@ function ResultView({
         <header className="definition-header">
           <div>
             <p className="part-of-speech">
-              {[partLabel, gender].filter(Boolean).join(" · ") || "entrada lèxica"}
+              {["Català", partLabel, gender].filter(Boolean).join(" · ")}
             </p>
-            <h2 lang="ca">{result.lemma}</h2>
+            <h2
+              lang="ca"
+              className={result.lemma.length > 16 ? "long-lemma" : undefined}
+              style={longestWord >= 9 ? { fontSize: `clamp(18px, ${154 / longestWord}cqi, var(--lemma-size))` } : undefined}
+            >
+              {result.lemma}
+            </h2>
             {result.entry.pronunciation ? (
               <p className="pronunciation" lang="ca-fonipa">
                 {result.entry.pronunciation}
@@ -1026,97 +1055,137 @@ function ResultView({
           <SpeakerButton text={result.lemma} onSpeak={onSpeak} />
         </header>
 
-        {catalanDefinitions.length > 0 ? (
-          <div className="translation translation--catalan">
-            <p className="translation-label">Català</p>
-            <ol className="definition-list" lang="ca">
-              {catalanDefinitions.map((definition) => (
-                <li key={definition}>{definition}</li>
-              ))}
-            </ol>
-          </div>
-        ) : null}
-
-        {chinese ? (
+        {senses.length ? (
           <div className="translation translation--primary">
             <p className="translation-label">
-              中文
-              {result.entry.chineseReference ? (
+              {(senses[0]?.phrase && topic) || (originals.length ? "简明释义" : "中文释义")}
+              {result.entry.chineseReference && (!topic || !senses[0]?.phrase) ? (
                 <span className="translation-status" title="来自开放双语词库的对应词，部分词义可能尚未收录">
                   词库参考
                 </span>
               ) : null}
-              {result.entry.chineseMachine ? (
+              {topic || result.entry.chineseMachine ? (
                 <span className="translation-status" title="机器辅助翻译，保留原始来源，尚未逐词人工审校">
                   机器辅助
                 </span>
               ) : null}
-              {result.entry.chineseHeadword ? (
+              {result.entry.chineseHeadword && (!topic || !senses[0]?.phrase) ? (
                 <span className="translation-status" title="原词库仅有词头；这里提供译词参考，可能未涵盖所有词义">
                   译词参考
                 </span>
               ) : null}
             </p>
-            <p className="chinese-meaning" lang="zh-Hans">
-              {chinese}
-            </p>
+            <SenseList senses={senses.slice(0, visible)} />
+            {senses.length > visible ? (
+              <details className="more-senses">
+                <summary>其他释义（{senses.length - visible}）</summary>
+                <SenseList senses={senses.slice(visible)} start={visible + 1} />
+              </details>
+            ) : null}
           </div>
         ) : (
-          <p className="translation-pending" lang="zh-Hans">原始词库的释义资料不足，暂无法确认这个词的中文含义。</p>
+          <p className="translation-pending" lang="zh-Hans">暂无中文释义</p>
         )}
 
-        {spanish ? (
-          <div className="translation">
+        {showSpanish && spanish.length ? (
+          <div className="translation translation--spanish">
             <p className="translation-label">Español</p>
-            <p className="spanish-meaning" lang="es">
-              {spanish}
-            </p>
+            <p className="spanish-meaning" lang="es">{spanish.slice(0, 3).join(" · ")}</p>
           </div>
         ) : null}
 
-        {!catalanDefinitions.length && englishDefinitions.length &&
-          (result.entry.chineseMachine || (!chinese && !spanish)) ? (
-          <div className="translation">
-            <p className="translation-label">English · Wiktionary</p>
-            <ol className="definition-list" lang="en">
-              {englishDefinitions.map((definition) => (
-                <li key={definition}>{definition}</li>
-              ))}
-            </ol>
-          </div>
-        ) : null}
-
-        {examples.length > 0 ? (
-          <section className="examples" aria-labelledby="examples-heading">
-            <h3 id="examples-heading">Exemples</h3>
-            <ol>
-              {examples.slice(0, 4).map((example) => (
-                <li key={example.ca}>
-                  <p lang="ca">{example.ca}</p>
-                  {example.zh ? <p lang="zh-Hans">{simplifyChinese(example.zh)}</p> : null}
-                  {example.es ? <p lang="es">{example.es}</p> : null}
-                  {!example.zh && !example.es && example.en ? (
-                    <p lang="en">{example.en}</p>
-                  ) : null}
-                </li>
-              ))}
-            </ol>
+        {alternatives.length ? (
+          <section className="alternatives" aria-labelledby="matches-heading">
+            <p className="eyebrow" id="matches-heading">其他 Català 候选</p>
+            {alternatives.slice(0, 3).map(candidateButton)}
+            {alternatives.length > 3 ? (
+              <details>
+                <summary>更多候选（{alternatives.length - 3}）</summary>
+                {alternatives.slice(3).map(candidateButton)}
+              </details>
+            ) : null}
           </section>
         ) : null}
 
-        {result.entry.plural?.length || result.entry.forms?.length ? (
-          <div className="entry-forms">
-            {result.entry.plural?.length ? (
-              <p>
-                <span>Plural</span> {result.entry.plural.join(", ")}
-              </p>
+        {hasNotes ? (
+          <details className="entry-notes" open={!senses.length && !spanish.length}>
+            <summary>
+              {[examples.length ? "例句" : "", result.entry.forms?.length || result.entry.plural?.length ? "词形" : "",
+                "词库原文"].filter(Boolean).join(" · ")}
+            </summary>
+            {originals.length ? (
+              <div className="translation">
+                <p className="translation-label">
+                  中文 · 原词库
+                  {result.entry.chineseReference ? <span className="translation-status">词库参考</span> : null}
+                  {result.entry.chineseMachine ? <span className="translation-status">机器辅助</span> : null}
+                  {result.entry.chineseHeadword ? <span className="translation-status">译词参考</span> : null}
+                </p>
+                <SenseList senses={originals} />
+              </div>
             ) : null}
-            {result.entry.forms?.length ? (
-              <p>
-                <span>Formes</span> {result.entry.forms.slice(0, 8).join(", ")}
-              </p>
+            {extraSpanish ? (
+              <div className="translation">
+                <p className="translation-label">Español · 原词库</p>
+                <p className="spanish-meaning" lang="es">{spanish.join(" · ")}</p>
+              </div>
             ) : null}
-          </div>
+
+            {examples.length > 0 ? (
+              <section className="examples" aria-labelledby="examples-heading">
+                <h3 id="examples-heading">Exemples</h3>
+                <ol>
+                  {examples.slice(0, 4).map((example) => (
+                    <li key={example.ca}>
+                      <p lang="ca">{example.ca}</p>
+                      {example.zh ? <p lang="zh-Hans">{simplifyChinese(example.zh)}</p> : null}
+                      {example.es ? <p lang="es">{example.es}</p> : null}
+                      {!example.zh && !example.es && example.en ? (
+                        <p lang="en">{example.en}</p>
+                      ) : null}
+                    </li>
+                  ))}
+                </ol>
+              </section>
+            ) : null}
+
+            {result.entry.plural?.length || result.entry.forms?.length ? (
+              <div className="entry-forms">
+                {result.entry.plural?.length ? (
+                  <p>
+                    <span>Plural</span> {result.entry.plural.join(", ")}
+                  </p>
+                ) : null}
+                {result.entry.forms?.length ? (
+                  <p>
+                    <span>Formes</span> {result.entry.forms.slice(0, 8).join(", ")}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+
+            {catalanDefinitions.length > 0 ? (
+              <div className="translation translation--catalan">
+                <p className="translation-label">Català</p>
+                <ol className="definition-list" lang="ca">
+                  {catalanDefinitions.map((definition) => (
+                    <li key={definition}>{definition}</li>
+                  ))}
+                </ol>
+              </div>
+            ) : null}
+
+            {englishDefinitions.length && (!catalanDefinitions.length || result.entry.chineseMachine) ? (
+              <div className="translation">
+                <p className="translation-label">English · Wiktionary</p>
+                <ol className="definition-list" lang="en">
+                  {englishDefinitions.map((definition) => (
+                    <li key={definition}>{definition}</li>
+                  ))}
+                </ol>
+              </div>
+            ) : null}
+          </details>
         ) : null}
 
         <button
@@ -1136,44 +1205,6 @@ function ResultView({
           </p>
         ) : null}
       </article>
-
-      {alternatives.length > 0 ? (
-        <section className="alternatives" aria-labelledby="matches-heading">
-          <p className="eyebrow" id="matches-heading">
-            其他 Català 候选 · Altres coincidències
-          </p>
-          {alternatives.map((candidate) => {
-            const entry = candidate.entry;
-            const matchedTerm = candidate.matchedLanguage === "zh"
-              ? simplifyChinese(candidate.matchedTerm ?? "") : candidate.matchedTerm;
-            return (
-              <button
-                key={candidate.lemma}
-                type="button"
-                onClick={() => onChooseCandidate(candidate.lemma)}
-              >
-                <span>
-                  <strong lang="ca">{candidate.lemma}</strong>
-                  <small>
-                    {[
-                      candidate.matchedLanguage
-                        ? `${candidate.matchKind === "semantic" ? "近义表达" : LANGUAGE_LABELS[candidate.matchedLanguage]}${matchedTerm ? ` · ${matchedTerm}` : ""}`
-                        : undefined,
-                      candidate.morphology,
-                      candidate.partOfSpeech
-                        ? PART_OF_SPEECH[candidate.partOfSpeech] ?? candidate.partOfSpeech
-                        : undefined,
-                    ].filter(Boolean).join(" · ")}
-                  </small>
-                </span>
-                <span lang={entry && primaryChinese(entry) ? "zh-Hans" : "es"}>
-                  {entry ? primaryChinese(entry) || primarySpanish(entry) : ""}
-                </span>
-              </button>
-            );
-          })}
-        </section>
-      ) : null}
     </section>
   );
 }
@@ -1289,32 +1320,31 @@ function SavedView({
 
       {savedWords.length > 0 ? (
         <ul className="saved-list">
-          {savedWords.map((record) => (
-            <li key={record.lemma}>
-              <button
-                className="saved-word"
-                type="button"
-                aria-busy={openingLemma === record.lemma}
-                onClick={() => onOpen(record.lemma)}
-              >
-                <strong lang="ca">{record.lemma}</strong>
-                {primaryChinese(record.entry) ? (
-                  <span lang="zh-Hans">{primaryChinese(record.entry)}</span>
-                ) : null}
-                {primarySpanish(record.entry) ? (
-                  <small lang="es">{primarySpanish(record.entry)}</small>
-                ) : null}
-              </button>
-              <button
-                className="saved-remove"
-                type="button"
-                onClick={() => onRemove(record.lemma)}
-                aria-label={`Remove ${record.lemma} from Saved`}
-              >
-                <DictionaryIcon name="saved" fallback="★" />
-              </button>
-            </li>
-          ))}
+          {savedWords.map((record) => {
+            const { senses, spanish } = entrySenses(record.entry);
+            return (
+              <li key={record.lemma}>
+                <button
+                  className="saved-word"
+                  type="button"
+                  aria-busy={openingLemma === record.lemma}
+                  onClick={() => onOpen(record.lemma)}
+                >
+                  <strong lang="ca">{record.lemma}</strong>
+                  {senses.length ? <span lang="zh-Hans">{senses[0].text}</span> : null}
+                  {spanish.length ? <small lang="es">{senses[0]?.spanish || spanish[0]}</small> : null}
+                </button>
+                <button
+                  className="saved-remove"
+                  type="button"
+                  onClick={() => onRemove(record.lemma)}
+                  aria-label={`Remove ${record.lemma} from Saved`}
+                >
+                  <DictionaryIcon name="saved" fallback="★" />
+                </button>
+              </li>
+            );
+          })}
         </ul>
       ) : (
         <div className="saved-empty">

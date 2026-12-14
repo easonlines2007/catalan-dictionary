@@ -6,7 +6,7 @@ const brackets: Record<string, string> = {
 };
 
 /** Format a copy for display; source text and translation provenance stay intact. */
-export function formatChineseMeanings(values: readonly string[] | undefined): string {
+export function chineseTerms(values: readonly string[] | undefined): string[] {
   const meanings = new Set<string>();
   for (const value of values ?? []) {
     const closing: string[] = [];
@@ -27,5 +27,9 @@ export function formatChineseMeanings(values: readonly string[] | undefined): st
     }
     append();
   }
-  return [...meanings].join("；");
+  return [...meanings];
+}
+
+export function formatChineseMeanings(values: readonly string[] | undefined): string {
+  return chineseTerms(values).join("；");
 }

@@ -1,8 +1,10 @@
+import { decompressGzip } from "./decompress.ts";
 import {
   getDictionaryMetadata, getDictionaryShard, putDictionaryShard, setDictionaryMetadata,
 } from "./storage.ts";
 import { normalizeSearchInput, normalizeSearchKey } from "./search-normalization.ts";
 import { chineseMatchingKey } from "./chinese-search.ts";
+import { lookupPreference } from "./lookup-preferences.ts";
 import { matchSuggestions } from "./search-suggestions.ts";
 import { semanticRows } from "./chinese-semantic.ts";
 import type { ChineseSemanticRow } from "./chinese-semantic.ts";
@@ -126,13 +128,14 @@ export class SearchRepository {
     if (pending) return pending as Promise<T>;
     const request = (async () => {
       const data = await this.compressed(manifest, descriptor);
-      const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream("gzip"));
-      const text = await new Response(stream).text();
+      const text = await decompressGzip(data);
       const value = JSON.parse(text) as T;
       const bytes = text.length * 2;
       this.memory.set(key, { value, bytes });
       this.memoryBytes += bytes;
-      while (this.memoryBytes > 8 * 1024 * 1024 && this.memory.size > 1) {
+      // The four core packs total ~8.7 MiB of decoded text. Keep them
+      // together so a Chinese query doesn't evict and re-inflate the lexicon.
+      while (this.memoryBytes > 10 * 1024 * 1024 && this.memory.size > 1) {
         const oldest = this.memory.entries().next().value!;
         this.memory.delete(oldest[0]);
         this.memoryBytes -= oldest[1].bytes;
@@ -180,6 +183,7 @@ export class SearchRepository {
       const key = normalizeSearchKey(query, language);
       const limited = await this.isOfflineLimited(manifest);
       const keys = language === "zh" ? [...new Set([key, chineseMatchingKey(key)])] : [key];
+      const preference = lookupPreference(query, language);
       let postings: Posting[] = [];
       for (const candidate of keys) {
         const descriptor = limited ? manifest.core[language] : descriptorForKey(manifest.indexes[language], candidate);
@@ -192,7 +196,7 @@ export class SearchRepository {
           // A cached core hit remains usable when connectivity is reported
           // but the server is unreachable. A core miss cannot prove that the
           // unavailable full dictionary has no such word.
-          if (!core.some(([term]) => keys.includes(term))) throw error;
+          if (!preference?.supplemental && !core.some(([term]) => keys.includes(term))) throw error;
           index = core;
         }
         postings = index.find(([term]) => term === candidate)?.[1] ?? [];
@@ -200,10 +204,13 @@ export class SearchRepository {
       }
       const exactQuery = normalizeSearchInput(query, language);
       const chineseQuery = language === "zh" ? chineseMatchingKey(query) : undefined;
+      if (preference?.supplemental && !postings.some(([lemma]) => lemma === preference.lemma)) {
+        postings = [[preference.lemma, preference.term, "alias"], ...postings];
+      }
       // Preserve the index's frequency ordering within each spelling group.
       return postings.map(([normalizedLemma, matchedTerm, matchKind, priority]) => ({
         normalizedLemma, matchedTerm, matchKind, matchedLanguage: language,
-        priority,
+        priority: preference?.lemma === normalizedLemma ? 2 : priority,
         exact: normalizeSearchInput(matchedTerm, language) === exactQuery
           || (chineseQuery !== undefined && chineseMatchingKey(matchedTerm) === chineseQuery),
       })).sort((a, b) => Number(b.exact) - Number(a.exact) || (b.priority ?? 0) - (a.priority ?? 0)).slice(0, limit);

@@ -1,3 +1,5 @@
+import { localEntries } from "./barcelona.ts";
+import { decompressGzip } from "./decompress.ts";
 import { DICTIONARY } from "./dictionary.ts";
 import { enrichChinese } from "./chinese-enrichment.ts";
 import { searchRepository } from "./search-repository.ts";
@@ -194,14 +196,6 @@ function foldPrefixKey(value: string): string {
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .normalize("NFC");
-}
-
-async function decompressGzip(bytes: ArrayBuffer): Promise<string> {
-  if (typeof DecompressionStream === "undefined") {
-    throw new Error("This browser cannot decompress the local dictionary data.");
-  }
-  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
-  return new Response(stream).text();
 }
 
 function cloneArrayBuffer(bytes: ArrayBuffer): ArrayBuffer {
@@ -401,7 +395,19 @@ export class DictionaryRepository {
   }
 
   async getEntry(normalizedLemma: string, options: { requireComplete?: boolean } = {}): Promise<DictionaryEntry | undefined> {
-    const requireComplete = options.requireComplete ?? false;
+    const local = localEntries.get(normalizedLemma);
+    if (local?.added) return local.entry;
+    try {
+      const base = await this.loadEntry(normalizedLemma, options.requireComplete ?? false);
+      if (base && local && local.entry.lemma !== base.lemma) return { ...base, lemma: local.entry.lemma };
+      return base ?? local?.entry;
+    } catch (error) {
+      if (!local || options.requireComplete) throw error;
+      return local.entry;
+    }
+  }
+
+  private async loadEntry(normalizedLemma: string, requireComplete: boolean): Promise<DictionaryEntry | undefined> {
     const curated = DICTIONARY[normalizedLemma];
     let manifest: DictionaryManifest;
     try {

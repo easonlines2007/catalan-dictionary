@@ -1,7 +1,9 @@
+import { localCatalan, localReverse, localSuggestions, preferLocalSpanish } from "./barcelona.ts";
 import { dictionaryRepository, isVerb } from "./dictionary-repository.ts";
 import { FORM_INDEX } from "./dictionary.ts";
 import { searchRepository } from "./search-repository.ts";
 import { normalizeSearchInput } from "./search-normalization.ts";
+import { lookupPreference } from "./lookup-preferences.ts";
 import { extractChineseSearchIntent } from "./chinese-query.ts";
 import type {
   DictionaryEntry,
@@ -319,6 +321,14 @@ async function lookupCatalan(query: string): Promise<LookupResponse> {
     };
   }
 
+  const local = localCatalan(query);
+  if (local && local.normalizedLemma !== normalizedQuery) {
+    const entry = await dictionaryRepository.getEntry(local.normalizedLemma);
+    if (entry) {
+      const folded = normalizeCatalanInput(local.term) !== normalizedQuery;
+      return makeFound(searchedForm, normalizedQuery, entry, [], folded ? "accent-fallback" : "normalized-exact");
+    }
+  }
   const exactEntry = await dictionaryRepository.getEntry(normalizedQuery);
   if (exactEntry) {
     // Genuine homographs such as `faig` (beech / I do) and `fem`
@@ -445,6 +455,9 @@ async function reverseCandidates(query: string, language: "es" | "zh"): Promise<
   let reverseFailure: unknown;
   try { hits = await searchRepository.reverse(query, language, manifest.dataVersion); }
   catch (error) { reverseFailure = error; }
+  const local = localReverse(query, language);
+  if (local.length) hits = [...local, ...hits.filter((hit) =>
+    !local.some((item) => item.normalizedLemma === hit.normalizedLemma))];
   if (language === "zh") {
     try { hits = [...hits, ...await searchRepository.semantic(query, manifest.dataVersion)]; }
     catch (error) { if (!hits.length) throw error; }
@@ -547,22 +560,26 @@ async function lookupLiteral(query: string, mode: SearchLanguage): Promise<Looku
   ]);
   const ca = catalan.status === "fulfilled" && catalan.value?.status === "found"
     ? catalanMatch(catalan.value, mode) : undefined;
-  const candidates = reverse.status === "fulfilled" ? reverse.value : [];
+  let candidates = reverse.status === "fulfilled" ? reverse.value : [];
   const searchManifest = await dictionaryRepository.searchManifest().catch(() => undefined);
   if (ca) {
-    // A Latin spelling may be valid in both languages. Keep the Catalan
-    // reading first while making Spanish alternatives available explicitly.
-    const seen = new Set([ca.entry.normalizedLemma]);
-    const combined = [...ca.candidates, ...candidates].filter((candidate) => {
+    // Preserve both analyses when automatic mode prefers an exact Spanish
+    // term over an unrelated Catalan inflection, or vice versa.
+    const primary: LemmaResult = { input: query, lemma: ca.lemma, entry: ca.entry,
+      morphology: ca.morphology, confidence: ca.confidence, partOfSpeech: ca.entry.partOfSpeech?.[0],
+      matchedLanguage: "ca", matchedTerm: searchedForm, matchKind: ca.matchKind };
+    const spanishFirst = candidates[0]?.entry && preferLocalSpanish(query);
+    const ordered = spanishFirst ? [...candidates, primary, ...ca.candidates] : [primary, ...ca.candidates, ...candidates];
+    const seen = new Set<string>();
+    const combined = ordered.filter((candidate) => {
       const key = candidate.entry?.normalizedLemma;
       if (!key || seen.has(key)) return false;
       seen.add(key);
       return true;
     });
-    return { ...ca, searchDataVersion: searchManifest?.dataVersion,
-      candidates: combined.length ? [{ input: query, lemma: ca.lemma, entry: ca.entry,
-        morphology: ca.morphology, confidence: ca.confidence, partOfSpeech: ca.entry.partOfSpeech?.[0],
-        matchedLanguage: "ca", matchedTerm: searchedForm, matchKind: ca.matchKind }, ...combined] : ca.candidates };
+    if (!spanishFirst) return { ...ca, searchDataVersion: searchManifest?.dataVersion,
+      candidates: combined.length > 1 ? combined : ca.candidates };
+    candidates = combined;
   }
   const first = candidates[0];
   if (first?.entry) {
@@ -604,6 +621,27 @@ export async function suggestWords(query: string, mode: SearchLanguage = "auto",
   const input = normalizeSearchInput(query, mode);
   if (!input || !isSearchable(input) || Array.from(input).length > 64 || signal?.aborted || limit <= 0) return [];
   const language = mode === "auto" ? (/\p{Script=Han}/u.test(input) ? "zh" : "es") : mode;
+  const intent = language === "zh" ? extractChineseSearchIntent(input) : undefined;
+  const local = intent?.preferredPartOfSpeech ? [] : localSuggestions(intent?.term ?? query, mode, limit);
+  const base = await suggestBase(input, mode, language, limit, signal).catch((error) => {
+    if (!local.length) throw error;
+    return [];
+  });
+  if (signal?.aborted) return [];
+  if (!local.length) return base;
+  const exact = (item: SearchSuggestion) => item.kind === "exact";
+  const seen = new Set<string>();
+  return [...local.filter(exact), ...base.filter(exact), ...local.filter((s) => !exact(s)).slice(0, 3), ...base]
+    .filter((item) => {
+      const key = normalizeSearchInput(item.term);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).slice(0, limit);
+}
+
+async function suggestBase(input: string, mode: SearchLanguage, language: Exclude<SearchLanguage, "auto">,
+  limit: number, signal?: AbortSignal): Promise<SearchSuggestion[]> {
   if (language === "ca") {
     return (await fuzzySuggestions(input, limit)).map((term) => ({ term, lemma: term, language: "ca",
       kind: normalizeCatalanInput(term).startsWith(input) ? "prefix" : "fuzzy" }));
@@ -625,6 +663,18 @@ export async function suggestWords(query: string, mode: SearchLanguage = "auto",
   const extractedQuery = intent?.term;
   if (extractedQuery && !reverse.some((item) => item.kind === "exact") && !signal?.aborted) {
     reverse = await searchRepository.suggest(extractedQuery, "zh", base.dataVersion, limit, signal);
+  }
+  // Catalogue previews contain only one lemma per key. Resolve ambiguous
+  // terms through the same bounded index as submission, including core-only mode.
+  const term = extractedQuery ?? input;
+  const preference = lookupPreference(term, language);
+  if (preference && !signal?.aborted) {
+    const [first] = await searchRepository.reverse(term, language, base.dataVersion, 1).catch(() => []);
+    if (first?.exact && first.normalizedLemma === preference.lemma) {
+      const display = reverse.find((item) => item.kind === "exact")?.term ?? preference.term;
+      const hint: SearchSuggestion = { language, term: display, lemma: first.normalizedLemma, kind: "exact" };
+      reverse = [hint, ...reverse.filter((item) => item.kind !== "exact" && item.lemma !== hint.lemma)].slice(0, limit);
+    }
   }
   if (language === "zh" && !signal?.aborted) {
     const hits = await searchRepository.semantic(extractedQuery ?? input, base.dataVersion, limit).catch(() => []);

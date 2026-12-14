@@ -24,5 +24,6 @@ export function normalizeSearchKey(value: string, language: "es" | "zh"): string
 }
 
 export function searchCacheKey(value: string, language: SearchLanguage = "auto"): string {
-  return `${language}:${normalizeSearchInput(value, language)}`;
+  const raw = value.trim();
+  return `${language}:${raw === "CAP" || raw === "TRAM" ? raw : normalizeSearchInput(value, language)}`;
 }

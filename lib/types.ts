@@ -184,6 +184,7 @@ export interface CacheRecord {
   lemma: string;
   result: FoundLookup;
   cachedAt: number;
+  senseVersion?: number;
   dataVersion?: string;
   searchDataVersion?: string;
 }

@@ -1,3 +1,4 @@
+import { localCatalan, localReverse } from "./barcelona.ts";
 import type {
   CacheRecord,
   DictionaryEntry,
@@ -7,7 +8,8 @@ import type {
   SearchLanguage,
   StoredDictionaryShard,
 } from "./types.ts";
-import { primaryChinese, primarySpanish } from "./types.ts";
+import { lookupPreference } from "./lookup-preferences.ts";
+import { meaningPreview } from "./entry-senses.ts";
 import { enrichChinese } from "./chinese-enrichment.ts";
 import { searchCacheKey } from "./search-normalization.ts";
 
@@ -136,19 +138,19 @@ export async function getHistory(): Promise<HistoryRecord[]> {
   return records.sort((a, b) => b.timestamp - a.timestamp).slice(0, 20);
 }
 
-export async function addHistory(result: FoundLookup): Promise<HistoryRecord> {
-  const record: HistoryRecord = {
+export function historyRecordForLookup(result: FoundLookup): HistoryRecord {
+  return {
     query: result.searchedForm,
     normalizedQuery: searchCacheKey(result.searchedForm, result.searchLanguage ?? "ca"),
     searchLanguage: result.searchLanguage ?? "ca",
     lemma: result.lemma,
-    meaning:
-      primaryChinese(result.entry) ||
-      primarySpanish(result.entry) ||
-      result.entry.definitions?.ca?.[0] ||
-      "",
+    meaning: meaningPreview(result.entry, result),
     timestamp: Date.now(),
   };
+}
+
+export async function addHistory(result: FoundLookup): Promise<HistoryRecord> {
+  const record = historyRecordForLookup(result);
   await withStore<IDBValidKey>(HISTORY_STORE, "readwrite", (store) => store.put(record));
   return record;
 }
@@ -220,6 +222,7 @@ export async function cacheLookup(
     lemma: result.lemma,
     result,
     cachedAt: Date.now(),
+    senseVersion: 2,
     dataVersion,
     searchDataVersion: searchDataVersion ?? result.searchDataVersion,
   };
@@ -239,6 +242,16 @@ export async function getCachedLookup(
   // Ignore v1 records after the canonical schema migration.
   if (cached && !cached.result.entry.normalizedLemma) return undefined;
   if (!cached) return undefined;
+  // Older caches predate query-specific priorities. Refresh just these hits
+  // online, retaining offline results and explicit subsequent selections.
+  const { matchedLanguage, extractedQuery } = cached.result;
+  if ((cached.senseVersion ?? 0) < 2) {
+    const term = extractedQuery ?? query;
+    if (localCatalan(term) || localReverse(term, "zh").length || localReverse(term, "es").length) return undefined;
+  }
+  if (!cached.senseVersion && (matchedLanguage === "zh" || matchedLanguage === "es") &&
+      lookupPreference(extractedQuery ?? query, matchedLanguage) &&
+      typeof navigator !== "undefined" && navigator.onLine) return undefined;
   if (searchDataVersion && cached.searchDataVersion !== searchDataVersion) return undefined;
   return {
     ...cached,
