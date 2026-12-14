@@ -1580,3 +1580,73 @@ input:focus-visible {
   .translation { padding-inline: 0; }
 }
 
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --paper: #101714;
+    --card: #19231f;
+    --ink: #f0f3eb;
+    --accent-dark: #ffac86;
+    --mint: #243d33;
+    --mint-strong: #a4ddc4;
+    --raised: #26332d;
+    --selected: #376853;
+  }
+
+  :root, .app-shell {
+    --muted: #b1bdb5;
+    --line: #394840;
+    --shadow: 0 4px 16px rgb(0 0 0 / 18%);
+    --pine: var(--mint-strong);
+  }
+
+  .search-field, .search-completions, .definition-card, .word-list,
+  .recent-strip button, .save-button, .bottom-nav__inner, .offline-download,
+  .examples, .entry-notes > summary {
+    background: var(--card);
+    border-color: var(--line);
+    color: var(--ink);
+  }
+
+  .search-field:focus-within { border-color: var(--mint-strong); }
+  .search-submit, .search-submit:active, .nav-count { background: #ad5031; color: white; }
+  .search-languages, .miss-mark, .examples li::before, .speaker--compact {
+    background: var(--raised);
+    color: var(--ink);
+    border-color: var(--line);
+  }
+
+  .offline-panel, .install-note, .offline-badge, .resolution-card, .definition-header,
+  .suggestions button, .search-languages button[aria-pressed="true"],
+  .search-completions li[aria-selected="true"] button, .search-completions button:hover,
+  .word-list button:active, .saved-word:active, .alternatives button:active,
+  .saved-word[aria-busy="true"], .speaker--compact:active {
+    background: var(--mint);
+    border-color: var(--line);
+    color: var(--mint-strong);
+  }
+
+  .definition-list, .spanish-meaning { color: var(--ink); }
+  .definition-header h2 { color: #dcf4e5; }
+  .search-glyph, .sense-spanish, .completion-lemma, .part-of-speech,
+  .sense-list li::marker, .definition-list li::marker { color: var(--mint-strong); }
+  .search-languages button, .completion-kind, .install-note p, .row-arrow,
+  .resolution-arrow, .resolution-card > p, .pronunciation, .translation-label,
+  .sense-phrase, .entry-forms span, .entry-sources, .nav-item { color: var(--muted); }
+  .search-field input::placeholder { color: var(--muted); }
+  .examples li + li, .sense-list li + li, .saved-empty { border-color: var(--line); }
+
+  .brand-mark, .install-note__mark, .speaker:not(.speaker--compact),
+  .bottom-nav__inner::before { background: var(--selected); color: #fffaf0; }
+  .translation-status, .save-button--saved, .saved-empty > span {
+    background: #413127;
+    border-color: #78543e;
+    color: #ffd2a9;
+  }
+  .saved-heading > span { color: var(--accent-dark); }
+  .nav-item--active { color: #fffaf0; }
+  @media (min-width: 720px) and (min-height: 501px) {
+    .bottom-nav { background: var(--paper); border-color: var(--line); }
+    .nav-item--active { background: var(--selected); }
+  }
+}
