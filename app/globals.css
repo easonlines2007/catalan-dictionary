@@ -1583,19 +1583,19 @@ input:focus-visible {
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --paper: #121212;
-    --card: #1d1d1e;
+    --paper: #252729;
+    --card: #303234;
     --ink: #f4f3f1;
     --accent-dark: #ffac86;
-    --mint: #262627;
-    --mint-strong: #dad9d7;
-    --raised: #232324;
-    --selected: #474749;
+    --mint: #393c3d;
+    --mint-strong: #b6dbc6;
+    --raised: #2e3031;
+    --selected: #496b5c;
   }
 
   :root, .app-shell {
-    --muted: #b6b5b4;
-    --line: #39393b;
+    --muted: #c6c8c7;
+    --line: #4b4e50;
     --shadow: 0 4px 16px rgb(0 0 0 / 18%);
     --pine: var(--mint-strong);
   }
@@ -1608,8 +1608,7 @@ input:focus-visible {
     color: var(--ink);
   }
 
-  .brand-mark { filter: grayscale(1); }
-  .offline-badge span { background: var(--muted); }
+  .offline-badge span { background: var(--mint-strong); }
   .speaker { border-color: var(--line); }
   .search-languages button[aria-pressed="true"] {
     background: var(--selected);
@@ -1630,12 +1629,12 @@ input:focus-visible {
   .saved-word[aria-busy="true"], .speaker--compact:active {
     background: var(--mint);
     border-color: var(--line);
-    color: var(--mint-strong);
+    color: var(--ink);
   }
 
   .definition-list, .spanish-meaning { color: var(--ink); }
   .definition-header h2 { color: #faf9f7; }
-  .search-glyph, .sense-spanish, .completion-lemma, .part-of-speech,
+  .search-glyph, .sense-part, .sense-spanish, .completion-lemma, .part-of-speech,
   .sense-list li::marker, .definition-list li::marker { color: var(--mint-strong); }
   .search-languages button, .completion-kind, .install-note p, .row-arrow,
   .resolution-arrow, .resolution-card > p, .pronunciation, .translation-label,
