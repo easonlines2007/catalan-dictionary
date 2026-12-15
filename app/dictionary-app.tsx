@@ -2,8 +2,6 @@
 
 import { FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DictionaryIcon } from "./dictionary-icon";
-import { BrandSketch } from "./brand-sketch";
-import { PHONE_LAYOUT, startPhoneEntrance } from "./phone-entrance";
 import { POPULAR_SEARCHES } from "@/lib/dictionary";
 import { dictionaryRepository } from "@/lib/dictionary-repository";
 import { lookupWord, matchesWordClass, normalizeCatalanInput, selectLookupCandidate, suggestWords } from "@/lib/lookup";
@@ -95,6 +93,8 @@ function SpeakerButton({
   );
 }
 
+const PHONE_LAYOUT = "(width < 720px), (pointer: coarse) and (orientation: landscape) and (max-height: 500px)";
+
 export function DictionaryApp() {
   const [view, setView] = useState<View>("search");
   const [query, setQuery] = useState("");
@@ -125,8 +125,6 @@ export function DictionaryApp() {
   const suggestions = suggestionsOpen && !composing && suggestionResult?.key === suggestionKey
     ? suggestionResult.items : [];
   const hasSuggestions = suggestions.length > 0;
-
-  useLayoutEffect(startPhoneEntrance, []);
 
   useLayoutEffect(() => {
     const list = completionsRef.current;
@@ -546,7 +544,6 @@ export function DictionaryApp() {
         <div className="brand-row">
           <div className="brand-symbol" aria-hidden="true">
             <div className="brand-mark">Ç</div>
-            <BrandSketch />
           </div>
           <div>
             <h1>Català</h1>
