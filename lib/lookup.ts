@@ -490,18 +490,43 @@ async function reverseCandidates(query: string, language: "es" | "zh"): Promise<
   return resolved;
 }
 
+// Keep punctuation inside words and contractions. Only strip a leading
+// article after the whole phrase has had a chance to match (La Meva Salut).
+function latinInput(query: string, mode: SearchLanguage) {
+  if (mode === "zh" || /\p{Script=Han}/u.test(query)) return query;
+  return query.trim().replace(/^[¿¡«“"‘([\s]+|[»”"’).,!?:;\]…？！。，\s]+$/gu, "").trim() || query;
+}
+
+function withoutArticle(input: string, mode: SearchLanguage) {
+  if (mode === "zh" || /\p{Script=Han}/u.test(input)) return;
+  const match = input.match(/^(el|la|els|les|los|las|un|una|uns|unes|unos|unas)\s+(.{2,})$/iu);
+  if (!match || !/\p{L}/u.test(match[2])) return;
+  if (mode === "ca" && /^(los|las|unos|unas)$/iu.test(match[1])) return;
+  if (mode === "es" && /^(els|les|uns|unes)$/iu.test(match[1])) return;
+  return match[2].trim();
+}
+
 /** All input languages resolve to the same canonical Catalan dictionary entry. */
 export async function lookupWord(query: string, mode: SearchLanguage = "auto"): Promise<LookupResponse> {
+  const clean = latinInput(query, mode);
+  const articleTerm = withoutArticle(clean, mode);
   const intent = mode === "zh" || mode === "auto" ? extractChineseSearchIntent(query) : undefined;
   const extractedQuery = intent?.term;
   let literal: LookupResponse;
-  try { literal = await lookupLiteral(query, mode); }
+  try { literal = await lookupLiteral(clean, mode); }
   catch (error) {
+    if (articleTerm) return lookupExtracted(query, mode, articleTerm);
     if (!extractedQuery) throw error;
     // A question's full spelling can need an uncached shard even though its
     // complete payload is already available in the installed dictionary.
     return lookupExtracted(query, mode, extractedQuery, intent?.preferredPartOfSpeech);
   }
+  if (literal.status !== "found" && articleTerm) {
+    const stripped = await lookupExtracted(query, mode, articleTerm).catch(() => undefined);
+    if (stripped?.status === "found") return stripped;
+  }
+  if (clean !== query.trim()) return { ...literal, searchedForm: query.trim().normalize("NFC"),
+    normalizedQuery: normalizeSearchInput(query, mode), extractedQuery: clean };
   if (literal.status === "found" || !extractedQuery) return literal;
   return lookupExtracted(query, mode, extractedQuery, intent?.preferredPartOfSpeech);
 }
@@ -536,7 +561,7 @@ export function matchesWordClass(candidate: Pick<LemmaResult, "entry" | "semanti
 }
 
 async function lookupExtracted(query: string, mode: SearchLanguage, extractedQuery: string, preference?: PartOfSpeech): Promise<LookupResponse> {
-  let extracted = await lookupLiteral(extractedQuery, "zh");
+  let extracted = await lookupLiteral(extractedQuery, /\p{Script=Han}/u.test(extractedQuery) ? "zh" : mode);
   if (extracted.status === "found" && preference) extracted = preferWordClass(extracted, preference);
   return { ...extracted, searchedForm: query.trim().normalize("NFC"),
     normalizedQuery: normalizeSearchInput(query, mode), searchLanguage: mode, extractedQuery };
@@ -615,14 +640,25 @@ async function lookupLiteral(query: string, mode: SearchLanguage): Promise<Looku
       resolutionSource: "none", suggestions: [] };
 }
 
+/** Bundled matches can be painted while a larger catalogue is loading. */
+export function quickSuggestions(query: string, mode: SearchLanguage, limit = 8): SearchSuggestion[] {
+  const clean = latinInput(query, mode);
+  if (!clean.trim() || clean.length > 64 || limit <= 0) return [];
+  const intent = mode === "auto" || mode === "zh" ? extractChineseSearchIntent(clean) : undefined;
+  if (intent?.preferredPartOfSpeech) return [];
+  const direct = localSuggestions(intent?.term ?? clean, mode, limit);
+  const term = withoutArticle(clean, mode);
+  return term && !direct.some((s) => s.kind === "exact")
+    ? [...localSuggestions(term, mode, limit), ...direct].slice(0, limit) : direct;
+}
+
 /** Input completions retain their language, so clicks never search a Spanish
  * or Chinese spelling as if it were a Catalan lemma. */
 export async function suggestWords(query: string, mode: SearchLanguage = "auto", limit = 8, signal?: AbortSignal): Promise<SearchSuggestion[]> {
-  const input = normalizeSearchInput(query, mode);
+  const input = normalizeSearchInput(latinInput(query, mode), mode);
   if (!input || !isSearchable(input) || Array.from(input).length > 64 || signal?.aborted || limit <= 0) return [];
   const language = mode === "auto" ? (/\p{Script=Han}/u.test(input) ? "zh" : "es") : mode;
-  const intent = language === "zh" ? extractChineseSearchIntent(input) : undefined;
-  const local = intent?.preferredPartOfSpeech ? [] : localSuggestions(intent?.term ?? query, mode, limit);
+  const local = quickSuggestions(query, mode, limit);
   const base = await suggestBase(input, mode, language, limit, signal).catch((error) => {
     if (!local.length) throw error;
     return [];
@@ -631,9 +667,10 @@ export async function suggestWords(query: string, mode: SearchLanguage = "auto",
   if (!local.length) return base;
   const exact = (item: SearchSuggestion) => item.kind === "exact";
   const seen = new Set<string>();
-  return [...local.filter(exact), ...base.filter(exact), ...local.filter((s) => !exact(s)).slice(0, 3), ...base]
+  return [...local.filter(exact), ...base.filter(exact), ...local.filter((s) => s.kind === "prefix").slice(0, 3),
+    ...base.filter((s) => s.kind !== "fuzzy"), ...local.filter((s) => s.kind === "fuzzy"), ...base]
     .filter((item) => {
-      const key = normalizeSearchInput(item.term);
+      const key = normalizeCatalanInput(item.lemma);
       if (seen.has(key)) return false;
       seen.add(key);
       return true;

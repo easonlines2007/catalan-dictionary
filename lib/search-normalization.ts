@@ -25,5 +25,6 @@ export function normalizeSearchKey(value: string, language: "es" | "zh"): string
 
 export function searchCacheKey(value: string, language: SearchLanguage = "auto"): string {
   const raw = value.trim();
-  return `${language}:${raw === "CAP" || raw === "TRAM" ? raw : normalizeSearchInput(value, language)}`;
+  // Preserve case for these initials even inside a pasted phrase, e.g. “el CAP”.
+  return `${language}:${/\b(?:CAP|TRAM)\b/u.test(raw) ? raw : normalizeSearchInput(value, language)}`;
 }

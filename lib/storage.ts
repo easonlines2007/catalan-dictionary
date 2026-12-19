@@ -222,7 +222,7 @@ export async function cacheLookup(
     lemma: result.lemma,
     result,
     cachedAt: Date.now(),
-    senseVersion: 2,
+    senseVersion: 3,
     dataVersion,
     searchDataVersion: searchDataVersion ?? result.searchDataVersion,
   };
@@ -245,7 +245,7 @@ export async function getCachedLookup(
   // Older caches predate query-specific priorities. Refresh just these hits
   // online, retaining offline results and explicit subsequent selections.
   const { matchedLanguage, extractedQuery } = cached.result;
-  if ((cached.senseVersion ?? 0) < 2) {
+  if ((cached.senseVersion ?? 0) < 3) {
     const term = extractedQuery ?? query;
     if (localCatalan(term) || localReverse(term, "zh").length || localReverse(term, "es").length) return undefined;
   }

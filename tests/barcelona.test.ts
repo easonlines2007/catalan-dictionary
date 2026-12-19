@@ -4,8 +4,8 @@ import test from "node:test";
 import { gunzipSync } from "node:zlib";
 import data from "../data/search/barcelona.json" with { type: "json" };
 import { additionalLemmaCount, localCatalan, localEntries, localReverse } from "../lib/barcelona.ts";
-import { entrySenses, meaningPreview } from "../lib/entry-senses.ts";
-import { lookupWord, suggestWords } from "../lib/lookup.ts";
+import { entrySenses, meaningPreview, suggestionMeaning } from "../lib/entry-senses.ts";
+import { lookupWord, quickSuggestions, suggestWords } from "../lib/lookup.ts";
 import { searchCacheKey } from "../lib/search-normalization.ts";
 import type { PackedDictionaryEntry } from "../lib/types.ts";
 
@@ -58,7 +58,16 @@ test("mobile queries resolve university, housing, transport and service terms wi
   assert.notEqual(searchCacheKey("CAP"), searchCacheKey("cap"));
   assert.notEqual(searchCacheKey("TRAM"), searchCacheKey("tram"));
   for (const [q, expected, meaning] of [
+    ["【学费】", "preu de la matrícula", "学费"], ["¿Cuánto cuesta?", "quant costa", "多少钱"],
+    ["«la matrícula»", "matrícula", "注册"], ["el alquiler", "lloguer", "租金"],
+    ["La Meva Salut", "La Meva Salut", "医疗"], ["sollicitud", "sol·licitud", "申请"],
+    ["lloguer.", "lloguer", "租金"], ["bona nit!", "bona nit", "晚安"],
+    ["面试", "entrevista de feina", "面试"], ["兼职", "feina a temps parcial", "兼职"],
+    ["快递柜", "taquilla de paqueteria", "快递柜"], ["找房", "buscar pis", "找房"],
+    ["加课", "afegir una assignatura", "增选"], ["没关系", "no passa res", "没关系"],
     ["请假", "demanar permís per faltar a classe", "请假"], ["听不懂", "no ho entenc", "听懂"],
+    ["despertar-se", "despertar-se", "睡醒"], ["llevar-se", "llevar-se", "起床"],
+    ["Montjuic", "Montjuïc", "山"],
     ["asignaturas", "assignatura", "课程"], ["becas", "beca", "奖学金"], ["下课", "sortir de classe", "下课"],
     ["matricula", "matrícula", "注册"], ["选课", "matrícula", "注册"], ["車牌", "matrícula", "车牌"],
     ["退课", "baixa d'una assignatura", "退选"], ["學費", "preu de la matrícula", "学费"],
@@ -81,4 +90,26 @@ test("mobile queries resolve university, housing, transport and service terms wi
     ["CAP", "centre d'atenció primària"], ["piso comp", "pis compartit"]]) {
     assert.equal((await suggestWords(q))[0]?.lemma, expected, q);
   }
+});
+
+test("fast suggestions preserve sense choices and never silently accept typos", async (t) => {
+  t.mock.method(globalThis, "fetch", async (input: string) =>
+    new Response(await readFile(new URL(input.replace(/^\//, ""), assets))));
+  assert.notEqual(searchCacheKey("el CAP"), searchCacheKey("el cap"));
+  const fast = quickSuggestions("补考", "auto");
+  assert.deepEqual(fast.slice(0, 2).map((s) => s.lemma), ["reavaluació", "recuperació"]);
+  assert.match(suggestionMeaning(fast[0]), /重新考核/);
+  assert.match(suggestionMeaning(fast[1]), /补做/);
+  assert.equal(quickSuggestions("la matrí", "ca")[0]?.lemma, "matrícula");
+  assert.equal(quickSuggestions("piso comp", "es")[0]?.lemma, "pis compartit");
+  assert.equal(quickSuggestions("piso comp", "ca").length, 0);
+  assert.ok(quickSuggestions("matriclua", "ca").some((s) => s.kind === "fuzzy" && s.lemma === "matrícula"));
+  assert.equal((await lookupWord("matriclua", "ca")).status, "not-found");
+  const complete = await suggestWords("补考", "auto");
+  assert.deepEqual(complete.slice(0, 2), fast.slice(0, 2));
+  const result = await lookupWord("¿Cuánto cuesta?", "es");
+  assert.equal(result.status, "found");
+  assert.equal(result.searchedForm, "¿Cuánto cuesta?");
+  assert.equal(result.matchedLanguage, "es");
+  assert.equal(result.lemma, "quant costa");
 });

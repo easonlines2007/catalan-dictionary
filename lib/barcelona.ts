@@ -15,7 +15,7 @@ const index: Record<MatchLanguage, Map<string, Term[]>> = { ca: new Map(), zh: n
 function keyFor(term: string, language: MatchLanguage) {
   if (language === "zh") return chineseMatchingKey(term);
   if (language === "es") return normalizeSearchKey(term, "es");
-  return normalizeSearchInput(term, "ca").normalize("NFD").replace(/[\u0300-\u036f]/gu, "");
+  return normalizeSearchInput(term, "ca").replaceAll("l·l", "ll").normalize("NFD").replace(/[\u0300-\u036f]/gu, "");
 }
 
 for (const [topic, rows] of Object.entries(topics)) {
@@ -65,6 +65,18 @@ export function localReverse(query: string, language: "zh" | "es"): ReverseMatch
   }));
 }
 
+// Only offer a correction. Never open a misspelling as if it were an exact match.
+function oneEdit(a: string, b: string) {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  if (a.length !== b.length) {
+    return a.length > b.length ? a.slice(i + 1) === b.slice(i) : b.slice(i + 1) === a.slice(i);
+  }
+  return a.slice(i + 1) === b.slice(i + 1) ||
+    (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
+}
+
 export function localSuggestions(query: string, mode: SearchLanguage, limit: number): SearchSuggestion[] {
   const languages: MatchLanguage[] = mode !== "auto" ? [mode] : /\p{Script=Han}/u.test(query) ? ["zh"] : ["ca", "es"];
   const matches: SearchSuggestion[] = [];
@@ -72,15 +84,27 @@ export function localSuggestions(query: string, mode: SearchLanguage, limit: num
     const key = keyFor(query, language);
     if (!key || (language !== "zh" && key.length < 2)) continue;
     for (const [candidate, terms] of index[language]) {
-      if (!candidate.startsWith(key)) continue;
+      const prefix = candidate.startsWith(key);
+      if (!prefix && (language === "zh" || key.length < 5 || !oneEdit(key, candidate))) continue;
       const exact = candidate === key;
-      const item = exact && language === "ca" ? localCatalan(query) : terms[0];
-      if (!item || (exact && !usable(item.term, query))) continue;
-      matches.push({ language, term: item.term, lemma: item.lemma, kind: exact ? "exact" : "prefix" });
+      const items = exact && language === "ca" ? [localCatalan(query)] : terms;
+      for (const item of items) {
+        if (!item || (exact && !usable(item.term, query))) continue;
+        matches.push({ language, term: item.term, lemma: item.lemma,
+          kind: exact ? "exact" : prefix ? "prefix" : "fuzzy" });
+      }
     }
   }
-  return matches.sort((a, b) => Number(b.kind === "exact") - Number(a.kind === "exact")
-    || a.term.length - b.term.length).slice(0, limit);
+  const rank = (s: SearchSuggestion) => s.kind === "exact" ? 0 : s.kind === "prefix" ? 1 : 2;
+  const seen = new Set<string>();
+  const spelling = normalizeSearchInput(query);
+  const samePrefix = (item: SearchSuggestion) => Number(normalizeSearchInput(item.term).startsWith(spelling));
+  return matches.sort((a, b) => rank(a) - rank(b) || samePrefix(b) - samePrefix(a) || a.term.length - b.term.length)
+    .filter((item) => {
+      if (seen.has(item.lemma)) return false;
+      seen.add(item.lemma);
+      return true;
+    }).slice(0, limit);
 }
 
 // In automatic mode these common Spanish terms also have a Catalan analysis,

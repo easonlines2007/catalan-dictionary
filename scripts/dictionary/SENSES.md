@@ -65,6 +65,7 @@ update lookup cache invalidation in `lib/storage.ts`.
 Terminology references include [UPC internships](https://www.upc.edu/cce/ca/estudiantat/informacio-general/tipus-de-practiques),
 [UPC assessment](https://etseib.upc.edu/ca/curs-actual/avaluacio-i-permanencia/avaluacio-i-permanencia-temp),
 [UB assessment](https://web.ub.edu/ca/web/facultat-educacio/w/avaluaci%C3%B3-%C3%BAnica),
+[UAB Bellaterra campus](https://webs.uab.cat/jornadesdcs/com-arribar-la-uab-0/),
 [Barcelona resident register](https://www.barcelona.cat/internationalwelcome/es/tramite/volantes-de-convivencia-y-de-residencia-del-padron-de-barcelona),
 [TIE](https://www.barcelona.cat/internationalwelcome/es/tramite/tarjeta-de-identidad-de-extranjero-tie),
 [housing](https://habitatge.gencat.cat/ca/ambits/lloguer/contracte/),

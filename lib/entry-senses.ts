@@ -4,7 +4,7 @@ import { chineseMatchingKey } from "./chinese-search.ts";
 import { commonSenses } from "./common-senses.ts";
 import { normalizeSearchInput } from "./search-normalization.ts";
 import senseLinks from "./sense-links.json" with { type: "json" };
-import type { DictionaryEntry, LemmaResult, PartOfSpeech } from "./types.ts";
+import type { DictionaryEntry, LemmaResult, PartOfSpeech, SearchSuggestion } from "./types.ts";
 
 type Match = Pick<LemmaResult, "matchedTerm" | "matchedLanguage">;
 export interface Sense {
@@ -96,4 +96,14 @@ export function entrySenses(entry: DictionaryEntry, match?: Match) {
 export function meaningPreview(entry: DictionaryEntry, match?: Match): string {
   const { senses, spanish } = entrySenses(entry, match);
   return senses[0]?.text || spanish[0] || entry.definitions?.ca?.[0] || entry.definitions?.en?.[0] || "";
+}
+
+// Preview only readings already bundled with the app, without a shard request per row.
+export function suggestionMeaning(item: SearchSuggestion) {
+  const lemma = normalizeSearchInput(item.lemma);
+  const local = localEntries.get(lemma);
+  if (!local && !commonSenses.has(lemma)) return "";
+  const entry = local?.entry ?? { lemma: item.lemma, normalizedLemma: lemma };
+  const sense = entrySenses(entry, { matchedLanguage: item.language, matchedTerm: item.term }).senses[0];
+  return item.language === "ca" || sense?.matched ? sense?.text ?? "" : "";
 }

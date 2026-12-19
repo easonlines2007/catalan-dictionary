@@ -147,7 +147,7 @@ input:focus-visible {
 
 .search-field {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) 48px;
+  grid-template-columns: 28px minmax(0, 1fr) auto 48px;
   align-items: center;
   min-height: 62px;
   padding: 6px 7px 6px 17px;
@@ -192,7 +192,28 @@ input:focus-visible {
   opacity: 1;
 }
 
+.clear-query {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.clear-query span {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  font-size: 17px;
+  line-height: 19px;
+  color: var(--card);
+  background: var(--muted);
+}
+
 .search-submit {
+  grid-column: 4;
   display: grid;
   width: 48px;
   height: 48px;
@@ -261,6 +282,18 @@ input:focus-visible {
   overflow-wrap: anywhere;
   color: #556b62;
   font-size: 13px;
+}
+
+.completion-meaning {
+  display: block;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.completion-lemma span + .completion-meaning {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .completion-kind {
@@ -1374,7 +1407,7 @@ input:focus-visible {
   .search-form { position: relative; margin-top: 20px; }
   .search-field {
     min-height: 56px;
-    grid-template-columns: 28px minmax(0, 1fr) 44px;
+    grid-template-columns: 28px minmax(0, 1fr) auto 44px;
     padding: 5px 5px 5px 14px;
     border-radius: 17px;
     box-shadow: 0 2px 5px rgb(45 56 41 / 0.04);

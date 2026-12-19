@@ -4,7 +4,8 @@ import { FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from
 import { DictionaryIcon } from "./dictionary-icon";
 import { POPULAR_SEARCHES } from "@/lib/dictionary";
 import { dictionaryRepository } from "@/lib/dictionary-repository";
-import { lookupWord, matchesWordClass, normalizeCatalanInput, selectLookupCandidate, suggestWords } from "@/lib/lookup";
+import { lookupWord, matchesWordClass, normalizeCatalanInput, quickSuggestions, selectLookupCandidate, suggestWords } from "@/lib/lookup";
+import { suggestionMeaning } from "@/lib/entry-senses";
 import { additionalLemmaCount } from "@/lib/barcelona";
 import { normalizeSearchInput, searchCacheKey } from "@/lib/search-normalization";
 import { findCatalanVoice, speakCatalan } from "@/lib/speech";
@@ -122,8 +123,11 @@ export function DictionaryApp() {
   const previousScreen = useRef({ view, result });
   const searchRequest = useRef(0);
   const suggestionKey = searchCacheKey(query, searchLanguage);
-  const suggestions = suggestionsOpen && !composing && suggestionResult?.key === suggestionKey
-    ? suggestionResult.items : [];
+  const suggestions = useMemo(() => {
+    if (!suggestionsOpen || composing || view !== "search") return [];
+    if (suggestionResult?.key === suggestionKey) return suggestionResult.items;
+    return quickSuggestions(query, searchLanguage);
+  }, [suggestionsOpen, composing, view, suggestionResult, suggestionKey, query, searchLanguage]);
   const hasSuggestions = suggestions.length > 0;
 
   useLayoutEffect(() => {
@@ -184,7 +188,8 @@ export function DictionaryApp() {
   }, [activeSuggestion]);
 
   useEffect(() => {
-    if (!suggestionsOpen || composing || !query.trim() || view !== "search") return;
+    // Keep an arrow-key selection stable while the full catalogue loads.
+    if (!suggestionsOpen || composing || !query.trim() || view !== "search" || activeSuggestion >= 0) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       void suggestWords(query, searchLanguage, 8, controller.signal)
@@ -193,9 +198,9 @@ export function DictionaryApp() {
         }).catch(() => {
           // Completions are optional; the normal lookup still reports failures.
         });
-    }, 180);
+    }, 120);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [query, searchLanguage, suggestionsOpen, composing, suggestionKey, view]);
+  }, [query, searchLanguage, suggestionsOpen, composing, suggestionKey, view, activeSuggestion]);
 
   useEffect(() => {
     let cancelled = false;
@@ -329,7 +334,7 @@ export function DictionaryApp() {
     setActiveSuggestion(-1);
     // Keep a saved entry visible on phones until its lookup is ready.
     if (!window.matchMedia(PHONE_LAYOUT).matches) setView("search");
-    setSearchLanguage(mode);
+    // A suggestion has a language of its own. Keep the user's input mode for the next search.
     setQuery(rawQuery.trim());
     setSearching(true);
     setAnnouncement("");
@@ -575,15 +580,9 @@ export function DictionaryApp() {
                 setSearching(false);
               }}
               onFocus={() => setSuggestionsOpen(true)}
-              onClick={(event) => {
-                event.currentTarget.select();
-                setSearchLanguage("auto");
+              onClick={() => {
                 setSuggestionsOpen(true);
                 setActiveSuggestion(-1);
-                if (searchLanguage !== "auto") {
-                  searchRequest.current += 1;
-                  setSearching(false);
-                }
               }}
               onBlur={(event) => {
                 if (event.relatedTarget instanceof HTMLElement && event.relatedTarget.closest("#search-completions")) return;
@@ -626,6 +625,26 @@ export function DictionaryApp() {
               aria-controls={suggestions.length ? "search-completions" : undefined}
               aria-activedescendant={suggestions[activeSuggestion] ? `search-completion-${activeSuggestion}` : undefined}
             />
+            {query && !composing ? (
+              <button
+                type="button"
+                className="clear-query"
+                aria-label="清空输入"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  searchRequest.current += 1;
+                  setSearching(false);
+                  setQuery("");
+                  setResult(null);
+                  setActiveSuggestion(-1);
+                  setSuggestionsOpen(true);
+                  setAnnouncement("");
+                  inputRef.current?.focus();
+                }}
+              >
+                <span aria-hidden="true">×</span>
+              </button>
+            ) : null}
             <button
               className="search-submit"
               type="submit"
@@ -637,18 +656,26 @@ export function DictionaryApp() {
           </div>
           {hasSuggestions ? (
             <ul ref={completionsRef} className="search-completions" id="search-completions" role="listbox" aria-label="联想词">
-              {suggestions.map((item, index) => (
-                <li key={`${item.language}:${item.term}`} id={`search-completion-${index}`}
-                  role="option" aria-selected={index === activeSuggestion}>
-                  <button type="button" tabIndex={-1}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => void runSearch(item.term, item.language, item.lemma)}>
-                    <span lang={inputLanguage(item.term, item.language)}>{item.term}</span>
-                    <span className="completion-lemma" lang="ca">→ {item.lemma}</span>
-                    <span className="completion-kind">{item.kind === "semantic" ? "近义表达" : item.kind === "fuzzy" ? "近似拼写" : item.kind === "related" ? "相关词" : LANGUAGE_LABELS[item.language]}</span>
-                  </button>
-                </li>
-              ))}
+              {suggestions.map((item, index) => {
+                const meaning = suggestionMeaning(item);
+                const same = normalizeCatalanInput(item.term) === normalizeCatalanInput(item.lemma);
+                const showMeaning = meaning && (item.language !== "zh" || meaning !== item.term);
+                return (
+                  <li key={`${item.language}:${item.term}:${item.lemma}`} id={`search-completion-${index}`}
+                    role="option" aria-selected={index === activeSuggestion}>
+                    <button type="button" tabIndex={-1}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => void runSearch(item.term, item.language, item.lemma)}>
+                      <span lang={inputLanguage(item.term, item.language)}>{item.term}</span>
+                      <span className="completion-lemma">
+                        {!same && <span lang="ca">→ {item.lemma}</span>}
+                        {showMeaning && <span className="completion-meaning" lang="zh-Hans">{meaning}</span>}
+                      </span>
+                      <span className="completion-kind">{item.kind === "semantic" ? "近义表达" : item.kind === "fuzzy" ? "近似拼写" : item.kind === "related" ? "相关词" : LANGUAGE_LABELS[item.language]}</span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           ) : null}
           <div className="search-languages" role="group" aria-label="输入语言">
